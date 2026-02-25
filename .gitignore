@@ -1,0 +1,47 @@
+# Dependencies
+node_modules/
+
+# Environment variables
+.env
+
+# Logs
+logs
+*.log
+npm-debug.log*
+
+# Runtime data
+pids
+*.pid
+*.seed
+*.pid.lock
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Build
+dist/
+build/
+
+# Support articles & embeddings (regenerated on each deploy via sync-articles)
+src/support_articles/
+src/data/article_embeddings.json
+
+# Deployment-specific config (copy from sample.config.js / sample.internal-faq.md)
+src/config.js
+src/prompts/internal-faq.md
+
+# Deployment-specific dev tooling (not part of the open-source framework)
+CLAUDE.md
+.cursorrules
+.cursor/rules/
+plans/
+
+# Vercel
+.vercel

@@ -1,0 +1,164 @@
+---
+alwaysApply: true
+---
+
+# Bot Architecture
+
+**IMPORTANT:** If you make changes to the bot's flow, endpoints, services, or integrations, you MUST update this file to reflect the new architecture. Keep diagrams and descriptions in sync with the code.
+
+## System Overview
+
+The bot connects four external systems through an Express server. All business logic (company details, contact types, models, prompts) is driven by `src/config.js`.
+
+```mermaid
+graph LR
+    IntercomWH["Intercom Webhook"] -->|"POST /webhooks/intercom"| Server["Express Server :3001"]
+    Server -->|"Fetch conversation"| IntercomAPI["Intercom API v2.12"]
+    Server -->|"Analysis + Summary (configurable models)"| OpenAI["OpenAI API"]
+    Server -->|"AI reply (configurable model) + embeddings"| OpenAI
+    Server -->|"Notifications + AI reply review"| Slack["Slack API"]
+    Server -->|"Persist everything"| MongoDB["MongoDB (config.database.name)"]
+    SlackEvents["Slack thread reply"] -->|"POST /slack/events"| Server
+```
+
+## Main Conversation Flow
+
+Triggered by `POST /webhooks/intercom` when Intercom fires a `conversation.user.created` or `conversation.user.replied` webhook. The legacy `GET /analyze-conversation/:conversationId` endpoint is still available for manual testing/debugging.
+
+```mermaid
+flowchart TD
+    Start["Intercom webhook fires\nconversation.user.created\nor conversation.user.replied"] --> VerifySig{"HMAC-SHA1\nsignature valid?"}
+    VerifySig -->|No| Reject["Return 401"]
+    VerifySig -->|Yes| EngagementCheck{"Assigned to\nhuman admin?"}
+    EngagementCheck -->|Yes| SkipWebhook["Skip\n(bot only engages\nunassigned convos)"]
+    EngagementCheck -->|No| AcquireLock{"Acquire\nconcurrency lock?"}
+    AcquireLock -->|No| SkipDupe["Skip\n(already processing)"]
+    AcquireLock -->|Yes| CheckHandoff{"handedOffToHuman\nin MongoDB?"}
+    CheckHandoff -->|Yes| Skip["Skip entirely\n(return early)"]
+    CheckHandoff -->|No| Extract["Extract messages\nfrom Intercom conversation"]
+    Extract --> HumanCheck{"Human agent replied\nwithin lookback window?"}
+    HumanCheck -->|Yes| AnalyzeOnly["Analyze + summarize\nSave to MongoDB\n(no bot reply)"]
+    HumanCheck -->|No| Assign["Assign conversation to bot\n+ send typing placeholder"]
+    Assign --> Analyze["Analyze via config.models.analysis:\ncontactType, sentiment,\nsentimentScore, isPremiumUser,\nrequiresAttention, platforms"]
+    Analyze --> Summarize["Summarize via config.models.summary"]
+    Summarize --> TypeCheck{"contactType config?"}
+
+    TypeCheck -->|skipAiReply=true| Unassign["Unassign conversation\nhandedOffToHuman = true"]
+    TypeCheck -->|staticReply set\n+ first reply| StaticReply["Send static reply\nfrom config"]
+    TypeCheck -->|normal flow| ArticleSearch["Embed search query\nvia config.models.embedding\nCosine similarity >= config threshold"]
+
+    ArticleSearch --> InjectArticles{"Inject articles from\ncontactType.injectArticles?"}
+    InjectArticles --> GPTReply["Generate reply via\nconfig.models.reply\n+ base prompt + config rules\n+ articles + history"]
+
+    GPTReply --> BotCount{"Prior bot replies\n>= escalationThreshold?"}
+    BotCount -->|No| TextReply["AI generates text reply"]
+    BotCount -->|Yes| ToolAvailable["escalate_to_human\ntool enabled + nudge"]
+    ToolAvailable --> AIDecides{"AI decides"}
+    AIDecides -->|Text reply| TextReply
+    AIDecides -->|Tool call| Escalate["Send handoff message\nUnassign conversation\nhandedOffToHuman = true"]
+
+    TextReply --> HasReply{"Reply generated?"}
+    HasReply -->|Yes| SendReply["Send reply to Intercom\n+ assign bot\n+ post to Slack"]
+    HasReply -->|No| Handoff["Send handoff message\nUnassign conversation\nhandedOffToHuman = true"]
+
+    StaticReply --> SendReply
+    SendReply --> Save["Save to MongoDB:\nanalysis, summaries,\naiSuggestedReply, messages,\nhandedOffToHuman"]
+    Handoff --> Save
+    Escalate --> Save
+    Unassign --> Save
+```
+
+## Feedback Loop
+
+Triggered by `POST /slack/events` when a team member replies in the AI review Slack channel.
+
+```mermaid
+flowchart TD
+    SlackReply["Team member @mentions bot\nin AI reply thread"] --> Extract["Extract correction text\n+ look up conversation\nfrom thread metadata"]
+    Extract --> GPTAnalyze["Analyze WHY\nthe AI reply was wrong\n(config.models.reply)"]
+    GPTAnalyze --> Recommend{"Recommendation"}
+    Recommend -->|create_article| NewArticle["Suggest title, category,\ncontent outline"]
+    Recommend -->|update_article| UpdateArticle["Identify article,\nexact text to change"]
+    Recommend -->|update_prompt| UpdatePrompt["Exact rule to add\nto config.prompts.replyCustomRules"]
+    Recommend -->|skip_query| SkipQuery["Pattern to skip\n+ reasoning"]
+    NewArticle --> SaveFeedback["Save to MongoDB\nai_feedback collection\n+ post back to Slack thread"]
+    UpdateArticle --> SaveFeedback
+    UpdatePrompt --> SaveFeedback
+    SkipQuery --> SaveFeedback
+```
+
+## File Structure
+
+| File | Purpose |
+|------|---------|
+| [src/config.js](mdc:src/config.js) | **Central configuration** — company, models, contact types, messages, behavior, prompts |
+| [src/server.js](mdc:src/server.js) | Express server, endpoints, main `analyzeAndSaveConversation` flow |
+| [src/services/conversation.js](mdc:src/services/conversation.js) | Intercom message extraction, GPT analysis + summaries |
+| [src/services/articleSearch.js](mdc:src/services/articleSearch.js) | RAG article search, AI reply generation, feedback processing |
+| [src/services/intercom.js](mdc:src/services/intercom.js) | Intercom API: fetch, reply, assign, unassign, placeholder, handoff |
+| [src/services/slack.js](mdc:src/services/slack.js) | Slack: notifications, AI reply posting, feedback thread handling |
+| [src/services/logger.js](mdc:src/services/logger.js) | Simple timestamp logger |
+| [src/services/analyticsScheduler.js](mdc:src/services/analyticsScheduler.js) | Daily analytics (hour configurable via `config.behavior.analyticsHour`) |
+| [src/prompts/reply-base.txt](mdc:src/prompts/reply-base.txt) | Base template for AI reply system prompt (uses `{{COMPANY_NAME}}` + `{{CUSTOM_RULES}}`) |
+| [src/prompts/analysis-base.txt](mdc:src/prompts/analysis-base.txt) | Base template for conversation analysis prompt |
+| [src/data/article_embeddings.json](mdc:src/data/article_embeddings.json) | Pre-computed article embeddings |
+| [sample.config.js](mdc:sample.config.js) | Documented template — copy to `src/config.js` for new deployments |
+
+## Configuration (`src/config.js`)
+
+All product-specific values live in `src/config.js`. Secrets (API keys) stay in `.env`.
+
+| Section | Key Settings |
+|---------|-------------|
+| `company` | `name`, `description` — used in AI prompts for product context |
+| `intercom` | `appId` — for Slack deep links |
+| `database` | `name` — MongoDB database name |
+| `slack` | `aiRepliesChannelId`, `bugReportsChannelId` |
+| `models` | `analysis`, `summary`, `reply`, `embedding` — OpenAI model names |
+| `contactTypes[]` | `id`, `label`, `emoji`, `description`, `escalationThreshold`, `skipAiReply`, `staticReply`, `notifySlack`, `notifySlackWhen`, `injectArticles`, `extraInstruction` |
+| `messages` | `typingPlaceholders`, `handoffMessage`, `maxPlaceholdersPerDay` |
+| `behavior` | `humanAgentLookbackDays`, `escalationLookbackDays`, `similarityThreshold`, `defaultEscalationThreshold`, `analyticsHour` |
+| `prompts` | `analysisCustomRules`, `replyCustomRules`, `mentionedPlatforms`, `requiresAttentionRules`, `doNotRequireAttention`, `forceNoAttention` |
+
+## Contact Type Routing
+
+Driven by `config.contactTypes[]`. Each entry controls:
+
+| Field | Effect |
+|-------|--------|
+| `skipAiReply: true` | Skip AI reply, unassign, mark `handedOffToHuman` |
+| `staticReply: "..."` | Send this exact text on first reply (subsequent replies go through AI pipeline) |
+| `injectArticles: [...]` | Always include these articles in RAG context for this type |
+| `escalationThreshold: N` | Enable escalation tool after N bot replies (default: 2) |
+| `notifySlack: true` | Always send Slack notification |
+| `notifySlackWhen: {...}` | Conditional Slack notification (e.g., `{ sentiment: 'negative' }`) |
+| `extraInstruction: "..."` | Appended to AI prompt for this contact type |
+
+## Escalation Logic
+
+The `escalate_to_human` tool is provided to the AI model based on two conditions:
+
+1. **Threshold reached**: `priorBotReplies >= contactType.escalationThreshold` — tool enabled with a strong nudge to stop looping.
+2. **No articles matched**: When 0 articles match, tool is enabled (without nudge) so AI can properly defer.
+
+Only bot replies from the last `config.behavior.escalationLookbackDays` (default: 2) are counted toward the threshold.
+
+Once a conversation is handed off (`handedOffToHuman = true` in MongoDB), the bot will **never** process it again, even if the webhook re-fires.
+
+## MongoDB Collections
+
+| Collection | Purpose | Key Fields |
+|-----------|---------|------------|
+| `conversations` | Full conversation data + analysis | `id`, `messages`, `analysis`, `summaries`, `aiSuggestedReply`, `handedOffToHuman`, `aiReplyTimestamps` |
+| `slack_notifications` | Slack notification history | `conversationId`, `notified_at`, `analysis` |
+| `ai_feedback` | Feedback from Slack review threads | `conversationId`, `correction`, `recommendation` |
+| `conversation_locks` | Concurrency locks for webhook dedup | `conversationId` (unique), `lockedUntil` (TTL) |
+
+## Endpoints
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| POST | `/webhooks/intercom` | Main bot flow — receives Intercom webhooks (HMAC-SHA1 verified) |
+| GET | `/analyze-conversation/:conversationId` | Legacy/debug endpoint (manual testing) |
+| POST | `/slack/events` | Slack Events API (feedback from AI review threads) |
+| GET | `/health` | Health check |

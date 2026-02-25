@@ -1,0 +1,100 @@
+---
+description: How to debug and simulate conversations
+---
+
+# Debugging & Simulation Guide
+
+## Quick Reference Scripts
+
+| Script | Purpose |
+|--------|---------|
+| `node scripts/debug-conversation.js <id>` | Full debug dump (Intercom API + MongoDB) |
+| `node scripts/simulate-conversation.js <id>` | Replay conversation turns through the AI reply model |
+| `node scripts/test-article-suggestion.js <id> [--ignore-last-reply]` | Re-trigger the full bot flow via the running server |
+
+## Debugging a Conversation
+
+When asked to debug a conversation (e.g. "debug 12345", "why didn't the bot reply to 12345"):
+
+### Step 1: Run the debug script
+
+```bash
+node scripts/debug-conversation.js <conversationId>
+```
+
+This fetches BOTH live Intercom API data AND stored MongoDB data:
+- Intercom: conversation state, assignee, full message timeline with part types
+- MongoDB: analysis, summaries, AI reply, saved messages, Slack notifications
+
+### Step 2: What to look for (in order)
+
+1. **Was it processed?** — If missing from MongoDB `conversations` collection, the Intercom Workflow never fired.
+2. **Did the workflow fire?** — Look for `custom_action_started` in the Intercom part types. If absent, it's an Intercom Workflow issue.
+3. **What was the analysis?** — Check `contactType` (partnership_offer skips AI reply), `sentiment`, `requiresAttention`.
+4. **Was an AI reply generated?** — Check `aiSuggestedReply` in MongoDB. If null: no articles matched, GPT errored, or the AI chose to escalate via `escalate_to_human` tool call.
+5. **Was the reply sent?** — Look for a `comment` part from the bot admin after `custom_action_started` in Intercom. If the reply exists in MongoDB but not Intercom, the `replyToConversation` call failed.
+6. **Is it assigned correctly?** — After a reply: assigned to bot admin. After handoff/escalation: unassigned.
+7. **Did the workflow re-fire?** — If the customer replied after the bot and got no response, check for a second `custom_action_started`. If absent, the Intercom Workflow didn't re-trigger.
+
+### Step 3: Ad-hoc queries
+
+**MongoDB** (collections: `conversations`, `slack_notifications`, `ai_feedback`):
+```bash
+node -e "
+const dotenv = require('dotenv'); dotenv.config();
+const { MongoClient } = require('mongodb');
+const config = require('./src/config');
+async function main() {
+    const client = new MongoClient(process.env.MONGODB_URI);
+    await client.connect();
+    const db = client.db(config.database.name);
+    const doc = await db.collection('conversations').findOne({ id: '<conversationId>' });
+    console.log(JSON.stringify(doc, null, 2));
+    await client.close();
+}
+main().catch(console.error);
+"
+```
+
+**Intercom API**:
+```bash
+node -e "
+const dotenv = require('dotenv'); dotenv.config();
+const axios = require('axios');
+async function main() {
+    const res = await axios.get('https://api.intercom.io/conversations/<conversationId>', {
+        headers: {
+            Authorization: 'Bearer ' + process.env.INTERCOM_ACCESS_TOKEN,
+            Accept: 'application/json',
+            'Intercom-Version': '2.12',
+        },
+        params: { display_as: 'plaintext' },
+    });
+    console.log(JSON.stringify(res.data, null, 2));
+}
+main().catch(e => console.error(e.response?.data || e.message));
+"
+```
+
+**PM2 logs**: `pm2 logs support-bot --lines 100`
+
+## Simulating a Conversation
+
+To see how the AI would respond to each customer message in a conversation:
+
+```bash
+node scripts/simulate-conversation.js <conversationId>
+```
+
+This fetches the conversation from Intercom, splits it into turns (each ending with a customer message), and replays each turn through the AI reply model (GPT-4o-mini) with article search, system prompt, and escalation tool logic.
+
+**Options:**
+- `--dry-run` — Show turns and matched articles without calling OpenAI
+- `--all-turns` — Show all turns (default behavior)
+
+**What it shows per turn:**
+- Bot reply count and whether the `escalate_to_human` tool is enabled (requires 2+ prior bot replies)
+- Which articles matched via embedding search
+- The AI's response: either a text reply or an escalation with reason
+
+Use this to verify prompt changes, escalation behavior, and article matching before deploying.
