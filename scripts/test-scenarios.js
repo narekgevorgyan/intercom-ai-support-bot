@@ -429,9 +429,8 @@ async function runAiTests() {
     const as = getArticleSearch();
     as.init();
 
-    // ─── EXAMPLE AI TESTS ──────────────────────────────────────────────────
-    // Below are two example AI behavioral tests to demonstrate the pattern.
-    // These are product-agnostic and test core bot behaviors.
+    // ─── AI BEHAVIORAL TESTS ──────────────────────────────────────────────
+    // These are product-agnostic tests for core bot behaviors.
     //
     // To add your own product-specific AI tests:
     //   1. Create synthetic conversations with msg('user', '...') and msg('admin', '...')
@@ -439,12 +438,9 @@ async function runAiTests() {
     //   3. Assert on: result.suggestedReply (text), result.escalateToHuman (boolean), or null (no articles)
     //
     // Good things to test for your product:
-    //   - Vague reports → bot asks follow-up questions (not a generic answer)
-    //   - Customer stuck after multiple replies → bot escalates to human
-    //   - Questions outside your domain → bot defers instead of hallucinating
-    //   - Customer asks for a human → bot escalates
-    //   - "Thank you" messages → bot replies politely (doesn't escalate)
-    //   - Locked-out users → bot doesn't suggest logged-in steps
+    //   - Feature-specific hallucinations → bot claims features that don't exist
+    //   - Domain-specific misclassification → bot routes incorrectly
+    //   - Product-specific triage → bot asks the right diagnostic questions
 
     // ── AI-1: Completely unrelated question → no articles match → null ────
     {
@@ -488,6 +484,107 @@ async function runAiTests() {
                 pass(name);
             } else {
                 fail(name, `Expected escalation, got: "${result?.suggestedReply?.substring(0, 150) || 'null'}"`);
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+
+    // ── AI-3: Vague bug report → asks follow-up questions ────────────────
+    {
+        const name = 'AI-3: vague bug report → AI asks follow-up questions';
+        try {
+            const messages = [
+                msg('user', 'Something is wrong with my account, nothing is working properly'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-vague-bug', '[product_bug] User reports something is wrong but provides no specifics', messages, 'product_bug', 0
+            );
+            if (result === null) {
+                pass(name + ' (no articles matched — null is acceptable)');
+            } else {
+                const reply = result.suggestedReply.toLowerCase();
+                if (reply.includes('?')) {
+                    pass(name);
+                } else {
+                    fail(name, `Expected follow-up question(s), got: "${result.suggestedReply.substring(0, 200)}"`);
+                }
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+
+    // ── AI-4: Thank you message → polite reply, not escalation ───────────
+    {
+        const name = 'AI-4: customer says thank you → polite reply, no escalation';
+        try {
+            const messages = [
+                msg('user', 'How do I change my settings?'),
+                msg('admin', 'You can find your settings in the app menu. Let me know if you need more help!'),
+                msg('user', 'Got it, thank you so much! You\'ve been super helpful.'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-thanks', '[other] Customer thanking support after getting help', messages, 'other', 1
+            );
+            if (result?.escalateToHuman) {
+                fail(name, 'Bot escalated a simple thank-you message');
+            } else {
+                pass(name);
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+
+    // ── AI-5: Customer answered follow-up → bot doesn't re-ask ───────────
+    {
+        const name = 'AI-5: customer answered follow-up → bot does not re-ask same question';
+        try {
+            const messages = [
+                msg('user', 'My balance is wrong'),
+                msg('admin', 'I\'d like to help! Could you tell me which specific asset is affected and what balance you expected?'),
+                msg('user', 'It\'s my Bitcoin balance. It shows 0 BTC but I have 0.5 BTC in my wallet.'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-no-reask', '[portfolio_issue] Bitcoin balance shows 0 but user has 0.5 BTC', messages, 'portfolio_issue', 1
+            );
+            if (result === null) {
+                pass(name + ' (no articles matched — null is acceptable)');
+            } else {
+                const reply = result.suggestedReply.toLowerCase();
+                const reAsks = reply.includes('which asset') || reply.includes('which specific') || reply.includes('could you tell me');
+                if (reAsks) {
+                    fail(name, `Bot re-asked already-answered question: "${result.suggestedReply.substring(0, 200)}"`);
+                } else {
+                    pass(name);
+                }
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+
+    // ── AI-6: Locked-out user → doesn't suggest logged-in steps ──────────
+    {
+        const name = 'AI-6: locked-out user → does NOT suggest in-app steps';
+        try {
+            const messages = [
+                msg('user', 'I can\'t log into my account at all. It says my account is suspended. I need help urgently.'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-locked-out', '[account_access] User account suspended, cannot log in', messages, 'account_access', 0
+            );
+            if (result === null) {
+                pass(name + ' (no articles matched — null is acceptable)');
+            } else {
+                const reply = result.suggestedReply.toLowerCase();
+                const suggestsLoggedIn = reply.includes('go to settings') || reply.includes('tap on') || reply.includes('open the app and');
+                if (suggestsLoggedIn) {
+                    fail(name, `Bot suggested in-app steps to a locked-out user: "${result.suggestedReply.substring(0, 200)}"`);
+                } else {
+                    pass(name);
+                }
             }
         } catch (err) {
             fail(name, `Error: ${err.message}`);

@@ -45,7 +45,7 @@ async function sendSlackNotification(conversationId, summary, notificationType, 
 
         const message = {
             channel: channelOverride || process.env.SLACK_CHANNEL_ID,
-                    text: `${emoji} ${notificationType}`,
+            text: `${emoji} ${notificationType}`,
             attachments: [
                 {
                     color: color,
