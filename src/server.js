@@ -388,11 +388,10 @@ function verifyIntercomWebhookSignature(rawBody, signatureHeader, secret) {
     if (!signatureHeader || !rawBody) return false;
 
     const expected = 'sha1=' + crypto.createHmac('sha1', secret).update(rawBody).digest('hex');
-    try {
-        return crypto.timingSafeCompare(Buffer.from(signatureHeader), Buffer.from(expected));
-    } catch {
-        return false; // Length mismatch
-    }
+    const sigBuf = Buffer.from(signatureHeader.trim(), 'utf8');
+    const expBuf = Buffer.from(expected.trim(), 'utf8');
+    if (sigBuf.length !== expBuf.length) return false;
+    return crypto.timingSafeEqual(sigBuf, expBuf);
 }
 
 /**
@@ -418,10 +417,23 @@ app.post('/webhooks/intercom', async (req, res) => {
 
     logger.info(`[Intercom Webhook] Received: topic=${topic}, conversationId=${conversationId || 'unknown'}`);
 
-    // Only process conversation events we care about
+    // Process both new conversations and replies
     if (topic !== 'conversation.user.created' && topic !== 'conversation.user.replied') {
         logger.info(`[Intercom Webhook] Ignoring topic: ${topic}`);
         return;
+    }
+
+    // For new conversations, skip if the first message is just a topic picker button click
+    // (e.g. "Other", "Billing") — wait for the user's real message via conversation.user.replied
+    if (topic === 'conversation.user.created') {
+        const firstMessage = (body.data?.item?.source?.body || '').replace(/<[^>]*>/g, '').trim();
+        const contactTypeLabels = config.contactTypes.map(ct => ct.label.toLowerCase());
+        const isButtonClick = firstMessage.length < 30
+            && (contactTypeLabels.includes(firstMessage.toLowerCase()) || firstMessage.toLowerCase() === 'other');
+        if (isButtonClick) {
+            logger.info(`[Intercom Webhook] ⏭️  Skipping topic picker button: "${firstMessage}"`);
+            return;
+        }
     }
 
     if (!conversationId) {
