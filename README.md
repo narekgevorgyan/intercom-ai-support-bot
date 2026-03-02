@@ -168,14 +168,11 @@ The bot receives conversations via Intercom webhooks.
 3. Subscribe to topics: `conversation.user.created`, `conversation.user.replied`
 4. Copy the **Client Secret** and set it as `INTERCOM_WEBHOOK_SECRET` in `.env`
 
-The legacy `GET /analyze-conversation/:conversationId` endpoint is also available for manual testing.
-
 ## Endpoints
 
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/webhooks/intercom` | Main entry point (Intercom webhooks) |
-| GET | `/analyze-conversation/:id` | Manual trigger (testing/debugging) |
 | POST | `/slack/events` | Slack feedback from AI review threads |
 | GET | `/health` | Health check |
 

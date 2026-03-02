@@ -23,7 +23,7 @@ graph LR
 
 ## Main Conversation Flow
 
-Triggered by `POST /webhooks/intercom` when Intercom fires a `conversation.user.created` or `conversation.user.replied` webhook. The legacy `GET /analyze-conversation/:conversationId` endpoint is still available for manual testing/debugging.
+Triggered by `POST /webhooks/intercom` when Intercom fires a `conversation.user.created` or `conversation.user.replied` webhook.
 
 ```mermaid
 flowchart TD
@@ -159,6 +159,5 @@ Once a conversation is handed off (`handedOffToHuman = true` in MongoDB), the bo
 | Method | Path | Purpose |
 |--------|------|---------|
 | POST | `/webhooks/intercom` | Main bot flow — receives Intercom webhooks (HMAC-SHA1 verified) |
-| GET | `/analyze-conversation/:conversationId` | Legacy/debug endpoint (manual testing) |
 | POST | `/slack/events` | Slack Events API (feedback from AI review threads) |
 | GET | `/health` | Health check |

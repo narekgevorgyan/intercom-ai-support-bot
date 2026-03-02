@@ -313,66 +313,6 @@ async function analyzeAndSaveConversation(conversationId, conversation, db, opti
     };
 }
 
-// Analyze conversation endpoint
-app.get('/analyze-conversation/:conversationId', async (req, res) => {
-    const startTime = new Date();
-    try {
-        const { conversationId } = req.params;
-
-        if (!conversationId) {
-            const errorResponse = {
-                status: 'error',
-                message: 'Conversation ID is required'
-            };
-            logger.error('Analyze conversation error:', JSON.stringify({
-                error: errorResponse,
-                duration_ms: new Date() - startTime
-            }, null, 2));
-            return res.status(400).json(errorResponse);
-        }
-
-        const ignoreLastReply = req.query.ignoreLastReply === 'true';
-
-        logger.info('Analyzing conversation:', { conversationId, ignoreLastReply });
-
-        // Fetch conversation
-        const completeConversation = await fetchConversation(conversationId);
-
-        // Analyze and save conversation
-        const result = await analyzeAndSaveConversation(conversationId, completeConversation, db, { ignoreLastReply });
-
-        // Prepare success response
-        const response = {
-            status: 'success',
-            data: result
-        };
-
-        // Log successful response
-        logger.info('Analyze conversation response:', JSON.stringify({
-            conversationId,
-            response,
-            duration_ms: new Date() - startTime
-        }, null, 2));
-
-        // Return analysis results
-        res.status(200).json(response);
-
-    } catch (error) {
-        // Log error response
-        const errorResponse = {
-            status: 'error',
-            message: error.message || 'Failed to analyze conversation'
-        };
-
-        logger.error('Analyze conversation error:', JSON.stringify({
-            conversationId: req.params.conversationId,
-            error: errorResponse,
-            duration_ms: new Date() - startTime
-        }, null, 2));
-
-        res.status(500).json(errorResponse);
-    }
-});
 
 // ─── Intercom Webhook ────────────────────────────────────────────────────────
 
