@@ -240,7 +240,7 @@ function formatConversationHistory(messages) {
  * @param {number} [priorBotReplies] - Number of prior bot replies (for escalation gating)
  * @returns {Promise<{suggestedReply: string, matchedArticles: Array, primaryArticleTitle: string, primaryArticleUrl: string, similarityScore: number} | null>}
  */
-async function generateAiSuggestedReply(conversationId, userQuestion, conversationMessages = [], contactType = null, priorBotReplies = 0) {
+async function generateAiSuggestedReply(conversationId, userQuestion, conversationMessages = [], contactType = null, priorBotReplies = 0, options = {}) {
     try {
         if (!userQuestion || userQuestion.trim().length === 0) {
             return null;
@@ -254,11 +254,10 @@ async function generateAiSuggestedReply(conversationId, userQuestion, conversati
 
         if (relevantArticles.length === 0) {
             console.log(`📖  No article match above threshold for conversation ${conversationId} (best score: ${topArticles[0]?.score?.toFixed(3) || 'N/A'})`);
-            return null;
+        } else {
+            console.log(`📖  Found ${relevantArticles.length} article(s) above threshold for conversation ${conversationId}:`);
+            relevantArticles.forEach((a, i) => console.log(`   ${i + 1}. "${a.title}" (score: ${a.score.toFixed(3)})`));
         }
-
-        console.log(`📖  Found ${relevantArticles.length} article(s) above threshold for conversation ${conversationId}:`);
-        relevantArticles.forEach((a, i) => console.log(`   ${i + 1}. "${a.title}" (score: ${a.score.toFixed(3)})`));
 
         // 2. Read the full markdown content of all relevant articles
         const articlesWithContent = [];
@@ -275,11 +274,6 @@ async function generateAiSuggestedReply(conversationId, userQuestion, conversati
             } catch (readErr) {
                 console.warn(`⚠️  Could not read article file ${articlePath}: ${readErr.message}`);
             }
-        }
-
-        if (articlesWithContent.length === 0) {
-            console.error(`❌  Could not read any article files for conversation ${conversationId}`);
-            return null;
         }
 
         // 2b. Inject articles from config.contactTypes[].injectArticles
@@ -309,6 +303,11 @@ async function generateAiSuggestedReply(conversationId, userQuestion, conversati
                     }
                 }
             }
+        }
+
+        if (articlesWithContent.length === 0) {
+            console.log(`📖  No articles available (similarity + injected) for conversation ${conversationId}`);
+            return null;
         }
 
         // 3. Build the articles context block for GPT
@@ -387,13 +386,15 @@ async function generateAiSuggestedReply(conversationId, userQuestion, conversati
                     content: userMessageContent,
                 },
             ],
-            max_tokens: 600,
+            max_completion_tokens: 600,
             temperature: 0.3,
         };
 
         const noArticlesMatched = articlesWithContent.length === 0;
 
-        if (botReplyCount >= escalationThreshold) {
+        if (options.forceReply) {
+            console.log(`💬  Conversation ${conversationId} — forceReply mode, escalation tool disabled`);
+        } else if (botReplyCount >= escalationThreshold) {
             // Threshold reached — tool + strong nudge to stop looping
             gptOptions.tools = [escalationTool];
             gptOptions.tool_choice = 'auto';
@@ -628,7 +629,7 @@ IMPORTANT: Every suggestion must include concrete, copy-pasteable text — not v
                 },
             },
         },
-        max_tokens: 1500,
+        max_completion_tokens: 1500,
         temperature: 0.3,
     });
 
@@ -658,8 +659,13 @@ IMPORTANT: Every suggestion must include concrete, copy-pasteable text — not v
     return result;
 }
 
+function isInitialized() {
+    return articleEmbeddings.length > 0;
+}
+
 module.exports = {
     init,
+    isInitialized,
     findRelevantArticles,
     generateAiSuggestedReply,
     getArticleCatalog,

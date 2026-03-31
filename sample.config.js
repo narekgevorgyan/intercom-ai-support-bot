@@ -146,6 +146,8 @@ module.exports = {
         ],
         // Message sent when the AI can't generate a confident reply.
         handoffMessage: "I wasn't able to find a confident answer for this one. I'm passing this to a teammate who can help — they'll be with you shortly! 🙌",
+        // Message returned by the external API when no articles match the query.
+        apiNoMatchReply: "I wasn't able to find a specific answer to your question. Let me connect you with a team member who can help.",
         // Max placeholder messages per conversation per day (prevents spam).
         maxPlaceholdersPerDay: 2,
     },

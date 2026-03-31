@@ -43,6 +43,9 @@ app.use(bodyParser.json({
     }
 }));
 
+// External API routes
+app.use('/api/v1', require('./routes/api'));
+
 // MongoDB connection
 const uri = process.env.MONGODB_URI;
 let db;
@@ -52,6 +55,74 @@ const contactTypeMap = new Map(config.contactTypes.map(ct => [ct.id, ct]));
 
 // AI replies channel ID from config
 const AI_REPLIES_CHANNEL_ID = config.slack.aiRepliesChannelId;
+
+function buildSearchQuery(analysis) {
+    return analysis.summary ? `[${analysis.contactType}] ${analysis.summary}` : null;
+}
+
+// Part types exclusive to Intercom's native workflow/Fin bot (our bot never creates these)
+const WORKFLOW_PART_TYPES = new Set(['quick_reply', 'language_detection_details']);
+
+/**
+ * Detect whether Intercom's native workflow/Fin bot is actively handling a conversation.
+ *
+ * Returns true (skip) when:
+ *   - The workflow is still running (no user messages after the last bot activity)
+ *   - The user just clicked a workflow quick-reply button (short text matching a contact type label)
+ *
+ * Returns false (proceed) when:
+ *   - No workflow indicators found at all
+ *   - The workflow finished and the user sent a real follow-up message afterward
+ *
+ * @param {object} conversation - Full Intercom conversation object
+ * @returns {boolean}
+ */
+function isNativeWorkflowActive(conversation) {
+    const parts = conversation.conversation_parts?.conversation_parts || [];
+    const hasWorkflow = parts.some(p => WORKFLOW_PART_TYPES.has(p.part_type));
+    if (!hasWorkflow) return false;
+
+    // Find the last meaningful bot activity timestamp after the workflow started.
+    // Only count parts with a body (real messages) or workflow-specific types —
+    // ignore system events like close, default_assignment, conversation_attribute_updated_by_admin
+    // which have no body and would otherwise mask real user messages that follow.
+    let lastBotActivityTs = 0;
+    let workflowSeen = false;
+    for (const part of parts) {
+        if (WORKFLOW_PART_TYPES.has(part.part_type)) workflowSeen = true;
+        if (workflowSeen && part.author?.type !== 'user'
+            && (part.body || WORKFLOW_PART_TYPES.has(part.part_type))) {
+            lastBotActivityTs = Math.max(lastBotActivityTs, Number(part.created_at) || 0);
+        }
+    }
+
+    // Collect user messages that arrived AFTER the workflow bot's last activity
+    const userMessagesAfterWorkflow = parts.filter(p =>
+        p.author?.type === 'user'
+        && p.body
+        && (Number(p.created_at) || 0) > lastBotActivityTs
+    );
+
+    if (userMessagesAfterWorkflow.length === 0) {
+        return true; // workflow is handling it or just finished — no new user input
+    }
+
+    // The user DID reply after the workflow, but it might just be a button click.
+    // Workflow buttons typically match contact type labels ("Billing", "Sync Issue", etc.)
+    const latest = userMessagesAfterWorkflow[userMessagesAfterWorkflow.length - 1];
+    const text = (latest.body || '').replace(/<[^>]*>/g, '').trim();
+    const knownLabels = config.contactTypes.map(ct => ct.label.toLowerCase());
+    const isButtonClick = text.length < 50
+        && (knownLabels.includes(text.toLowerCase())
+            || text.toLowerCase() === 'other'
+            || text.toLowerCase() === 'something else');
+
+    if (isButtonClick) {
+        return true; // user clicked a workflow button, not a real message
+    }
+
+    return false; // real user message after workflow — let our bot handle it
+}
 
 async function connectToDatabase() {
     try {
@@ -188,9 +259,7 @@ async function analyzeAndSaveConversation(conversationId, conversation, db, opti
         } else {
             // Already sent static reply before — use AI pipeline with escalation
             logger.info(`💬 Conversation ${conversationId} is a repeat ${analysis.contactType} (${priorBotReplies} prior replies) — using AI pipeline with escalation`);
-            const searchQuery = analysis.summary
-                ? `[${analysis.contactType}] ${analysis.summary}`
-                : null;
+            const searchQuery = buildSearchQuery(analysis);
 
             if (searchQuery) {
                 try {
@@ -215,9 +284,7 @@ async function analyzeAndSaveConversation(conversationId, conversation, db, opti
         }
     } else {
         // Standard AI reply flow
-        const searchQuery = analysis.summary
-            ? `[${analysis.contactType}] ${analysis.summary}`
-            : null;
+        const searchQuery = buildSearchQuery(analysis);
 
         if (searchQuery) {
             try {
@@ -436,6 +503,24 @@ app.post('/webhooks/intercom', async (req, res) => {
         try {
             logger.info(`[Intercom Webhook] 🔄 Processing conversation ${conversationId}…`);
             const completeConversation = await fetchConversation(conversationId);
+
+            // c) If the conversation is already closed, an Intercom workflow
+            //    or human already handled it — don't send a duplicate reply.
+            //    (When a customer replies to a closed conversation, Intercom
+            //    re-opens it before firing the webhook, so this is safe.)
+            if (completeConversation.state === 'closed') {
+                logger.info(`[Intercom Webhook] ⏭️  Conversation ${conversationId} is already closed — skipping`);
+                return;
+            }
+
+            // d) If the native Intercom workflow/Fin bot is handling this conversation, skip.
+            //    Part types like 'quick_reply' and 'language_detection_details' are exclusive
+            //    to Intercom's built-in workflow — our bot never generates these.
+            if (isNativeWorkflowActive(completeConversation)) {
+                logger.info(`[Intercom Webhook] ⏭️  Conversation ${conversationId} — native Intercom workflow bot is active, skipping`);
+                return;
+            }
+
             await analyzeAndSaveConversation(conversationId, completeConversation, db);
             logger.info(`[Intercom Webhook] ✅ Conversation ${conversationId} processed successfully`);
         } finally {
@@ -597,7 +682,10 @@ async function startServer() {
     }
 }
 
-startServer();
+// Only start the server when run directly (not when required by tests)
+if (require.main === module) {
+    startServer();
+}
 
 // Export for testing
-module.exports = { verifyIntercomWebhookSignature };
+module.exports = { verifyIntercomWebhookSignature, isNativeWorkflowActive, startServer };

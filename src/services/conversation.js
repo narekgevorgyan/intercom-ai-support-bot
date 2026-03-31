@@ -146,7 +146,7 @@ function shouldNotifyForContactType(analysis) {
 }
 
 // Function to analyze conversation for premium users and sentiment
-async function analyzeConversation(messages) {
+async function analyzeConversation(messages, options = {}) {
     try {
         // Filter messages from last 7 days
         const recentMessages = filterRecentMessages(messages);
@@ -226,7 +226,7 @@ async function analyzeConversation(messages) {
         };
 
         // Determine if we should send Slack notification (config-driven)
-        const shouldSendToSlack = shouldNotifyForContactType(analysis);
+        const shouldSendToSlack = !options.skipNotifications && shouldNotifyForContactType(analysis);
 
         if (shouldSendToSlack) {
             try {

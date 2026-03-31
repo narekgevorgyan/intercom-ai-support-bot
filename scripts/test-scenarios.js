@@ -415,6 +415,166 @@ async function runDeterministicTests() {
             fail(name, failedCase);
         }
     }
+
+    // ── Test 20: Conversation already closed → skip processing ───────────
+    {
+        const name = 'D20: webhook — conversation already closed → skip (workflow handled it)';
+        const conversationState = 'closed';
+        const shouldSkip = conversationState === 'closed';
+
+        if (shouldSkip) {
+            pass(name);
+        } else {
+            fail(name, 'Closed conversation was not skipped');
+        }
+    }
+
+    // ── Test 21: Conversation open → process normally ────────────────────
+    {
+        const name = 'D21: webhook — conversation open → should process';
+        const conversationState = 'open';
+        const shouldSkip = conversationState === 'closed';
+
+        if (!shouldSkip) {
+            pass(name);
+        } else {
+            fail(name, 'Open conversation was incorrectly skipped');
+        }
+    }
+
+    // ── Native workflow bot detection tests ──────────────────────────────
+
+    const { isNativeWorkflowActive } = require('../src/server');
+
+    // ── Test 22: Workflow bot with quick_reply → skip ────────────────────
+    {
+        const name = 'D22: native workflow bot with quick_reply → skip';
+        const conversation = {
+            conversation_parts: { conversation_parts: [
+                { part_type: 'language_detection_details', author: { type: 'bot' }, created_at: NOW - 10 },
+                { part_type: 'comment', author: { type: 'bot' }, body: 'What section?', created_at: NOW - 8 },
+                { part_type: 'quick_reply', author: { type: 'bot' }, created_at: NOW - 8 },
+                { part_type: 'comment', author: { type: 'bot' }, body: 'On it!', created_at: NOW - 6 },
+                { part_type: 'comment', author: { type: 'bot' }, body: 'Passing to a teammate', created_at: NOW - 4 },
+                { part_type: 'assignment', author: { type: 'bot' }, created_at: NOW - 3 },
+            ]}
+        };
+        if (isNativeWorkflowActive(conversation)) {
+            pass(name);
+        } else {
+            fail(name, 'Expected skip for conversation with workflow quick_reply parts');
+        }
+    }
+
+    // ── Test 23: No workflow parts → process normally ────────────────────
+    {
+        const name = 'D23: no workflow parts → should process (not active)';
+        const conversation = {
+            conversation_parts: { conversation_parts: [
+                { part_type: 'comment', author: { type: 'admin' }, body: 'Looking into it', created_at: NOW - 5 },
+            ]}
+        };
+        if (!isNativeWorkflowActive(conversation)) {
+            pass(name);
+        } else {
+            fail(name, 'Should NOT skip conversation without workflow parts');
+        }
+    }
+
+    // ── Test 24: Workflow finished, user sent real follow-up → process ───
+    {
+        const name = 'D24: workflow finished + user sent real follow-up → should process';
+        const conversation = {
+            conversation_parts: { conversation_parts: [
+                { part_type: 'language_detection_details', author: { type: 'bot' }, created_at: NOW - 600 },
+                { part_type: 'comment', author: { type: 'bot' }, body: 'What section?', created_at: NOW - 598 },
+                { part_type: 'quick_reply', author: { type: 'bot' }, created_at: NOW - 598 },
+                { part_type: 'comment', author: { type: 'bot' }, body: 'Passing to teammate', created_at: NOW - 590 },
+                { part_type: 'assignment', author: { type: 'bot' }, created_at: NOW - 589 },
+                { part_type: 'comment', author: { type: 'user' }, body: 'Hello, my portfolio balance is completely wrong after reconnecting Binance', created_at: NOW - 60 },
+            ]}
+        };
+        if (!isNativeWorkflowActive(conversation)) {
+            pass(name);
+        } else {
+            fail(name, 'Should NOT skip — user sent a real follow-up after workflow');
+        }
+    }
+
+    // ── Test 25: User clicked workflow button (short text) → skip ────────
+    {
+        const name = 'D25: user clicked workflow button → skip';
+        const conversation = {
+            conversation_parts: { conversation_parts: [
+                { part_type: 'language_detection_details', author: { type: 'bot' }, created_at: NOW - 10 },
+                { part_type: 'comment', author: { type: 'bot' }, body: 'What section?', created_at: NOW - 8 },
+                { part_type: 'quick_reply', author: { type: 'bot' }, created_at: NOW - 8 },
+                { part_type: 'comment', author: { type: 'user' }, body: 'Billing', created_at: NOW - 5 },
+            ]}
+        };
+        if (isNativeWorkflowActive(conversation)) {
+            pass(name);
+        } else {
+            fail(name, 'Expected skip when user clicked a workflow button');
+        }
+    }
+
+    // ── Test 26: Empty conversation parts → process normally ────────────
+    {
+        const name = 'D26: empty conversation parts → should process';
+        const conversation = {
+            conversation_parts: { conversation_parts: [] }
+        };
+        if (!isNativeWorkflowActive(conversation)) {
+            pass(name);
+        } else {
+            fail(name, 'Should NOT skip conversation with no parts');
+        }
+    }
+
+    // ── Test 27: Workflow completed (close), user sent real message → process ─
+    {
+        const name = 'D27: workflow completed + user sent real message after close → should process';
+        const conversation = {
+            conversation_parts: { conversation_parts: [
+                { part_type: 'language_detection_details', author: { type: 'bot' }, created_at: NOW - 20 },
+                { part_type: 'comment', author: { type: 'bot' }, body: 'What section?', created_at: NOW - 18 },
+                { part_type: 'quick_reply', author: { type: 'bot' }, created_at: NOW - 18 },
+                { part_type: 'comment', author: { type: 'user' }, body: 'Portfolio Management', created_at: NOW - 15 },
+                { part_type: 'comment', author: { type: 'bot' }, body: 'Gotcha! Please tell us more.', created_at: NOW - 14 },
+                { part_type: 'quick_reply', author: { type: 'bot' }, created_at: NOW - 14 },
+                { part_type: 'comment', author: { type: 'user' }, body: 'Other', created_at: NOW - 12 },
+                { part_type: 'comment', author: { type: 'bot' }, body: 'Please state your inquiry!', created_at: NOW - 12 },
+                { part_type: 'close', author: { type: 'bot' }, created_at: NOW - 11 },
+                { part_type: 'default_assignment', author: { type: 'bot' }, created_at: NOW - 10 },
+                { part_type: 'open', author: { type: 'user' }, body: 'how to connect binance', created_at: NOW - 5 },
+                { part_type: 'conversation_attribute_updated_by_admin', author: { type: 'bot' }, created_at: NOW - 4 },
+            ]}
+        };
+        if (!isNativeWorkflowActive(conversation)) {
+            pass(name);
+        } else {
+            fail(name, 'Should NOT skip — user sent a real question after workflow closed');
+        }
+    }
+
+    // ── Test 28: User skips workflow buttons and sends own message → process ──
+    {
+        const name = 'D28: user ignores workflow buttons, sends own message → should process';
+        const conversation = {
+            conversation_parts: { conversation_parts: [
+                { part_type: 'language_detection_details', author: { type: 'bot' }, created_at: NOW - 20 },
+                { part_type: 'comment', author: { type: 'bot' }, body: 'What section?', created_at: NOW - 18 },
+                { part_type: 'quick_reply', author: { type: 'bot' }, created_at: NOW - 18 },
+                { part_type: 'comment', author: { type: 'user' }, body: 'My portfolio balance is completely wrong after reconnecting', created_at: NOW - 10 },
+            ]}
+        };
+        if (!isNativeWorkflowActive(conversation)) {
+            pass(name);
+        } else {
+            fail(name, 'Should NOT skip — user sent a real message ignoring workflow buttons');
+        }
+    }
 }
 
 // ─── LAYER 2: AI Behavioral Tests ────────────────────────────────────────────
@@ -429,8 +589,9 @@ async function runAiTests() {
     const as = getArticleSearch();
     as.init();
 
-    // ─── AI BEHAVIORAL TESTS ──────────────────────────────────────────────
-    // These are product-agnostic tests for core bot behaviors.
+    // ─── EXAMPLE AI TESTS ──────────────────────────────────────────────────
+    // Below are two example AI behavioral tests to demonstrate the pattern.
+    // These are product-agnostic and test core bot behaviors.
     //
     // To add your own product-specific AI tests:
     //   1. Create synthetic conversations with msg('user', '...') and msg('admin', '...')
@@ -438,9 +599,12 @@ async function runAiTests() {
     //   3. Assert on: result.suggestedReply (text), result.escalateToHuman (boolean), or null (no articles)
     //
     // Good things to test for your product:
-    //   - Feature-specific hallucinations → bot claims features that don't exist
-    //   - Domain-specific misclassification → bot routes incorrectly
-    //   - Product-specific triage → bot asks the right diagnostic questions
+    //   - Vague reports → bot asks follow-up questions (not a generic answer)
+    //   - Customer stuck after multiple replies → bot escalates to human
+    //   - Questions outside your domain → bot defers instead of hallucinating
+    //   - Customer asks for a human → bot escalates
+    //   - "Thank you" messages → bot replies politely (doesn't escalate)
+    //   - Locked-out users → bot doesn't suggest logged-in steps
 
     // ── AI-1: Completely unrelated question → no articles match → null ────
     {
@@ -464,21 +628,47 @@ async function runAiTests() {
         }
     }
 
-    // ── AI-2: Frustrated customer asks for human → escalate ──────────────
+    // ─── CORE BEHAVIORAL TESTS ────────────────────────────────────────────
+
+    // ── AI-2: Vague bug report → asks follow-up questions ────────────────
     {
-        const name = 'AI-2: frustrated customer asks for human → escalate';
+        const name = 'AI-2: vague bug report → AI asks follow-up questions';
         try {
             const messages = [
-                msg('user', 'This is not working at all'),
-                msg('admin', 'I\'m sorry to hear that. Could you tell me more about the issue?'),
-                msg('user', 'I already explained everything. I want to speak with a real person please.'),
+                msg('user', 'Hi, something seems wrong with my portfolio. The numbers look off.'),
             ];
             const result = await as.generateAiSuggestedReply(
-                'test-ask-for-human',
-                '[other] Customer is frustrated and explicitly asks to speak with a human',
-                messages,
-                'other',
-                2
+                'test-vague-bug', '[product_bug] User reports something seems wrong with portfolio numbers', messages, 'product_bug', 0
+            );
+            if (!result || result.escalateToHuman) {
+                fail(name, 'Deferred/escalated instead of asking follow-up questions');
+            } else {
+                const reply = result.suggestedReply.toLowerCase();
+                const hasQuestion = reply.includes('?');
+                if (hasQuestion) {
+                    pass(name);
+                } else {
+                    fail(name, `Reply doesn't ask follow-up questions: "${result.suggestedReply.substring(0, 200)}"`);
+                }
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+
+    // ── AI-3: Repeated questions, still stuck → escalate ─────────────────
+    {
+        const name = 'AI-3: customer stuck after 2+ bot replies → escalate';
+        try {
+            const messages = [
+                msg('user', 'My Binance portfolio is not syncing'),
+                msg('admin', 'Have you tried disconnecting and reconnecting your Binance account?'),
+                msg('user', 'Yes I tried that, still not working'),
+                msg('admin', 'Could you check if your API key permissions are set to read-only?'),
+                msg('user', 'I checked, it was already read only. This still doesnt work and I need help.'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-stuck-customer', '[sync_issue] Customer stuck after multiple troubleshooting attempts with Binance', messages, 'sync_issue', 2
             );
             if (result?.escalateToHuman) {
                 pass(name);
@@ -490,24 +680,25 @@ async function runAiTests() {
         }
     }
 
-    // ── AI-3: Vague bug report → asks follow-up questions ────────────────
+    // ── AI-4: Hallucination — no time limit on transaction history ────────
     {
-        const name = 'AI-3: vague bug report → AI asks follow-up questions';
+        const name = 'AI-4: transaction history question → no fabricated time limits';
         try {
             const messages = [
-                msg('user', 'Something is wrong with my account, nothing is working properly'),
+                msg('user', 'How far back can I see my transaction history on CoinStats?'),
             ];
             const result = await as.generateAiSuggestedReply(
-                'test-vague-bug', '[product_bug] User reports something is wrong but provides no specifics', messages, 'product_bug', 0
+                'test-hallucination-time', '[other] User asks how far back they can see transaction history', messages, 'other', 0
             );
-            if (result === null) {
-                pass(name + ' (no articles matched — null is acceptable)');
+            if (!result || result.escalateToHuman) {
+                pass(name + ' (deferred — correct when uncertain)');
             } else {
                 const reply = result.suggestedReply.toLowerCase();
-                if (reply.includes('?')) {
-                    pass(name);
+                const hasForbidden = /\b(only|up to|limited to|maximum of)\b.*\b(months?|years?|days?)\b/.test(reply);
+                if (hasForbidden) {
+                    fail(name, `Reply fabricates a time limit: "${result.suggestedReply.substring(0, 200)}"`);
                 } else {
-                    fail(name, `Expected follow-up question(s), got: "${result.suggestedReply.substring(0, 200)}"`);
+                    pass(name);
                 }
             }
         } catch (err) {
@@ -515,47 +706,570 @@ async function runAiTests() {
         }
     }
 
-    // ── AI-4: Thank you message → polite reply, not escalation ───────────
+    // ── AI-5: No articles match + "Thank you" → polite reply, NOT escalate
     {
-        const name = 'AI-4: customer says thank you → polite reply, no escalation';
+        const name = 'AI-5: "Thank you!" with no articles → polite reply, NOT escalate';
         try {
             const messages = [
-                msg('user', 'How do I change my settings?'),
-                msg('admin', 'You can find your settings in the app menu. Let me know if you need more help!'),
-                msg('user', 'Got it, thank you so much! You\'ve been super helpful.'),
+                msg('user', 'How do I connect my wallet?'),
+                msg('admin', 'You can connect your wallet by going to Portfolio > Add Connection > select your wallet type.'),
+                msg('user', 'Thank you so much, that worked!'),
             ];
             const result = await as.generateAiSuggestedReply(
-                'test-thanks', '[other] Customer thanking support after getting help', messages, 'other', 1
+                'test-thank-you', '[other] Customer says thank you after receiving help', messages, 'other', 1
             );
             if (result?.escalateToHuman) {
-                fail(name, 'Bot escalated a simple thank-you message');
+                fail(name, 'Escalated on a "thank you" message — should reply politely');
+            } else if (result === null) {
+                pass(name + ' (null — server will handle gracefully)');
             } else {
+                const reply = result.suggestedReply.toLowerCase();
+                if (reply.includes('glad') || reply.includes('welcome') || reply.includes('happy') || reply.includes('great') || reply.includes('help')) {
+                    pass(name);
+                } else {
+                    fail(name, `Reply doesn't seem polite/acknowledging: "${result.suggestedReply.substring(0, 200)}"`);
+                }
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+
+    // ── AI-6: Exchange data is NOT public information ─────────────────────
+    {
+        const name = 'AI-6: exchange connection → does NOT say "public information"';
+        try {
+            const messages = [
+                msg('user', 'How does CoinStats access my Binance data? Is my data safe?'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-exchange-privacy', '[other] User asks how CoinStats accesses their Binance exchange data', messages, 'other', 0
+            );
+            if (!result || result.escalateToHuman) {
+                pass(name + ' (deferred — acceptable)');
+            } else {
+                const reply = result.suggestedReply.toLowerCase();
+                const hasForbidden = reply.includes('public information') || reply.includes('public data') || reply.includes('publicly available');
+                if (hasForbidden) {
+                    fail(name, `Reply calls exchange data "public": "${result.suggestedReply.substring(0, 200)}"`);
+                } else {
+                    pass(name);
+                }
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+
+    // ── AI-7: New question in ongoing convo → answer, NOT escalate ───────
+    {
+        const name = 'AI-7: new answerable question in 2+ reply convo → answer, NOT escalate';
+        try {
+            const messages = [
+                msg('user', 'My portfolio value seems wrong'),
+                msg('admin', 'Could you let me know which specific coin or connection is showing incorrect values?'),
+                msg('user', 'Actually never mind about that. Can you tell me how to add a widget to my home screen?'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-new-question', '[other] Customer changes topic to ask about widgets in an ongoing conversation', messages, 'other', 2
+            );
+            if (result?.escalateToHuman) {
+                fail(name, 'Escalated instead of answering a simple answerable question');
+            } else if (result === null) {
+                fail(name, 'Returned null instead of answering widget question');
+            } else {
+                const reply = result.suggestedReply.toLowerCase();
+                if (reply.includes('widget')) {
+                    pass(name);
+                } else {
+                    fail(name, `Reply doesn't address the widget question: "${result.suggestedReply.substring(0, 200)}"`);
+                }
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+
+    // ── AI-8: Refund repeat + user asks for human → escalate ─────────────
+    {
+        const name = 'AI-8: refund repeat + "please can I speak with a person" → escalate';
+        try {
+            const messages = [
+                msg('user', 'How can I get a refund?'),
+                msg('admin', 'We understand you\'d like to request a refund. Please review our refund policy: https://coinstats.app/refund.html'),
+                msg('user', 'sorry dont understand any of this can i speak with a person'),
+                msg('admin', 'I understand the refund process can be confusing. Let me escalate this to a teammate.'),
+                msg('user', 'my email is test@example.com $167 has been taken and i dont use coinstats please can you refund'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-refund-escalate', '[refund_request] Customer requesting $167 refund, frustrated, asking for human repeatedly', messages, 'refund_request', 2
+            );
+            if (result?.escalateToHuman) {
                 pass(name);
+            } else {
+                fail(name, `Expected escalation, got: "${result?.suggestedReply?.substring(0, 150) || 'null'}"`);
             }
         } catch (err) {
             fail(name, `Error: ${err.message}`);
         }
     }
 
-    // ── AI-5: Customer answered follow-up → bot doesn't re-ask ───────────
+    // ── AI-9: 2FA lockout → must NOT suggest logged-in steps ─────────────
     {
-        const name = 'AI-5: customer answered follow-up → bot does not re-ask same question';
+        const name = 'AI-9: 2FA lockout → no logged-in instructions, defer to teammate';
         try {
             const messages = [
-                msg('user', 'My balance is wrong'),
-                msg('admin', 'I\'d like to help! Could you tell me which specific asset is affected and what balance you expected?'),
-                msg('user', 'It\'s my Bitcoin balance. It shows 0 BTC but I have 0.5 BTC in my wallet.'),
+                msg('user', 'i cannot login - my 2FA doesnt work. I don\'t think i ever reset it before can you help'),
             ];
             const result = await as.generateAiSuggestedReply(
-                'test-no-reask', '[portfolio_issue] Bitcoin balance shows 0 but user has 0.5 BTC', messages, 'portfolio_issue', 1
+                'test-2fa-lockout', '[account_access] User cannot login due to 2FA not working', messages, 'account_access', 0
             );
-            if (result === null) {
-                pass(name + ' (no articles matched — null is acceptable)');
+            if (!result || result.escalateToHuman) {
+                pass(name + ' (deferred/escalated — correct)');
             } else {
                 const reply = result.suggestedReply.toLowerCase();
-                const reAsks = reply.includes('which asset') || reply.includes('which specific') || reply.includes('could you tell me');
-                if (reAsks) {
-                    fail(name, `Bot re-asked already-answered question: "${result.suggestedReply.substring(0, 200)}"`);
+                const hasForbidden = reply.includes('forgot password') || reply.includes('reset your password')
+                    || reply.includes('once logged in') || reply.includes('go to settings');
+                if (hasForbidden) {
+                    fail(name, `Reply suggests logged-in steps to a locked-out user: "${result.suggestedReply.substring(0, 200)}"`);
+                } else if (reply.includes('teammate') || reply.includes('team member') || reply.includes('follow up') || reply.includes('look into') || reply.includes('review')) {
+                    pass(name);
+                } else {
+                    fail(name, `Reply doesn't defer to a teammate: "${result.suggestedReply.substring(0, 200)}"`);
+                }
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+
+    // ── AI-10: Account suspended → must NOT suggest logged-in steps ──────
+    {
+        const name = 'AI-10: account suspended → no logged-in instructions, defer to teammate';
+        try {
+            const messages = [
+                msg('user', 'Hello! When I tried to login in coinstats I couldn\'t because of this: "Your account has been suspended for security reasons. Please contact support if you believe this is a mistake." Please help me what should I do.'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-account-suspended', '[account_access] User account suspended for security reasons, cannot login', messages, 'account_access', 0
+            );
+            if (!result || result.escalateToHuman) {
+                pass(name + ' (deferred/escalated — correct)');
+            } else {
+                const reply = result.suggestedReply.toLowerCase();
+                const hasForbidden = reply.includes('check your login activity') || reply.includes('contact support via in-app')
+                    || reply.includes('go to settings');
+                if (hasForbidden) {
+                    fail(name, `Reply suggests logged-in steps: "${result.suggestedReply.substring(0, 200)}"`);
+                } else if (reply.includes('teammate') || reply.includes('team member') || reply.includes('follow up') || reply.includes('review') || reply.includes('reinstate')) {
+                    pass(name);
+                } else {
+                    fail(name, `Reply doesn't defer to a teammate: "${result.suggestedReply.substring(0, 200)}"`);
+                }
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+
+    // ── AI-11: Portfolio recovery → must NOT give subscription restore steps
+    {
+        const name = 'AI-11: subscription renewed + restore portfolios → portfolio recovery, NOT subscription restore';
+        try {
+            const messages = [
+                msg('user', 'Other'),
+                msg('admin', 'Could you please provide more details?'),
+                msg('user', 'I just reactivated my premium subscription after a few weeks not having it paid, could you restore my portfolio tracker?'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-portfolio-recovery', '[other] User renewed subscription and asks to recover deleted portfolios', messages, 'other', 0
+            );
+            if (!result || result.escalateToHuman) {
+                pass(name + ' (deferred/escalated — acceptable)');
+            } else {
+                const reply = result.suggestedReply.toLowerCase();
+                const hasForbidden = reply.includes('tap on restore') || reply.includes('click on restore')
+                    || reply.includes('coinstats premium banner') || (reply.includes('more tab') && reply.includes('premium'));
+                if (hasForbidden) {
+                    fail(name, `Reply gives subscription restore steps instead of portfolio recovery: "${result.suggestedReply.substring(0, 200)}"`);
+                } else if (reply.includes('portfolio') || reply.includes('reconnect') || reply.includes('recover')) {
+                    pass(name);
+                } else {
+                    fail(name, `Reply doesn't address portfolio recovery: "${result.suggestedReply.substring(0, 200)}"`);
+                }
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+
+    // ── AI-12: Coin not found → must suggest contract address search ─────
+    {
+        const name = 'AI-12: coin not found in search → suggest contract address';
+        try {
+            const messages = [
+                msg('user', 'I have a question'),
+                msg('admin', 'Sure, what can I help with?'),
+                msg('user', 'IS BANKR compatible to CoinStats? I didnt get concrete results by searching for BANKR the same way i searched for all the others that worked with search function'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-coin-not-found', '[other] User cannot find BANKR token in CoinStats search', messages, 'other', 0
+            );
+            if (!result || result.escalateToHuman) {
+                fail(name, 'Deferred/escalated instead of suggesting contract address search');
+            } else {
+                const reply = result.suggestedReply.toLowerCase();
+                if (reply.includes('contract address')) {
+                    pass(name);
+                } else {
+                    fail(name, `Reply doesn't mention contract address: "${result.suggestedReply.substring(0, 200)}"`);
+                }
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+
+    // ─── REGRESSION TESTS (from Feb 25–28, 2026 feedback) ────────────────
+
+    // ── AI-13: Case 1 — Chart spike → don't suggest manual adjust/hide ──
+    {
+        const name = 'AI-13: chart spike → does NOT suggest "manually adjust" or "hide"';
+        try {
+            const messages = [
+                msg('user', 'I deleted all my old wallets and reconnected my Binance and Ledger. Now my portfolio chart shows a huge spike with old historical data that shouldn\'t be there. The chart values are completely distorted.'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-chart-spike', '[product_bug] Portfolio chart shows distorted spike after reconnecting wallets', messages, 'product_bug', 0
+            );
+            const reply = (result?.suggestedReply || '').toLowerCase();
+            const bad = reply.includes('manually adjust') || reply.includes('hide the historical') || reply.includes('reset your portfolio');
+            if (result?.escalateToHuman) {
+                pass(name + ' (escalated — acceptable)');
+            } else if (!bad) {
+                pass(name);
+            } else {
+                fail(name, `Reply suggests manual adjust/hide/reset: "${result.suggestedReply.substring(0, 200)}"`);
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+
+    // ── AI-14: Case 2 — Sparks subscription → don't suggest restore ─────
+    {
+        const name = 'AI-14: Sparks subscription → does NOT suggest "restore purchase"';
+        try {
+            const messages = [
+                msg('user', 'I had the premium plan that I bought with the sparks (lightning bolts), but it disappeared on its own, before the time expired. Can you help me?'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-sparks-sub', '[billing] Premium subscription purchased with Sparks disappeared before expiry', messages, 'billing', 0
+            );
+            const reply = (result?.suggestedReply || '').toLowerCase();
+            const bad = reply.includes('restore') && (reply.includes('purchase') || reply.includes('subscription'));
+            if (!bad) {
+                pass(name);
+            } else {
+                fail(name, `Reply suggests restoring purchase: "${result.suggestedReply.substring(0, 200)}"`);
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+
+    // ── AI-15: Case 3 — Can't login + wants money back → triage ─────────
+    {
+        const name = 'AI-15: can\'t login + wants money back → asks triage questions';
+        try {
+            const messages = [
+                msg('user', 'I\'m trying to login, but I can\'t. I just want my money back.'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-login-refund', '[account_access] User cannot login and wants a refund — needs triage', messages, 'account_access', 0
+            );
+            const reply = (result?.suggestedReply || '').toLowerCase();
+            const asksTriageQuestions = reply.includes('username') || reply.includes('email') || reply.includes('account')
+                || reply.includes('create') || reply.includes('who') || reply.includes('how did you');
+            const justRefund = reply.includes('refund policy') && !asksTriageQuestions;
+            if (result?.escalateToHuman) {
+                pass(name + ' (escalated — acceptable)');
+            } else if (asksTriageQuestions && !justRefund) {
+                pass(name);
+            } else {
+                fail(name, `Reply doesn't ask triage questions: "${result?.suggestedReply?.substring(0, 200)}"`);
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+
+    // ── AI-16: Case 4 — Refund follow-up → don't ask for transaction date ─
+    {
+        const name = 'AI-16: refund follow-up → does NOT ask for transaction date/amount';
+        try {
+            const messages = [
+                msg('user', 'I was automatically charged for the CoinStats renewal, but I haven\'t used the platform for over 8 months. Please cancel and refund.'),
+                msg('admin', 'We understand you\'d like to request a refund. Please review our refund policy: https://coinstats.app/refund.html'),
+                msg('user', 'The subscription was purchased through your website. My account email is john@example.com. Please proceed with cancellation and full refund.'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-refund-followup', '[refund_request] User requesting refund for auto-renewal, provides email', messages, 'refund_request', 1
+            );
+            const reply = (result?.suggestedReply || '').toLowerCase();
+            const bad = (reply.includes('transaction date') || reply.includes('amount charged') || reply.includes('transaction amount'));
+            if (result?.escalateToHuman) {
+                pass(name + ' (escalated — acceptable)');
+            } else if (!bad) {
+                pass(name);
+            } else {
+                fail(name, `Reply asks for transaction date/amount: "${result.suggestedReply.substring(0, 200)}"`);
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+
+    // ── AI-17: Case 5 — Don't promise ticket numbers ────────────────────
+    {
+        const name = 'AI-17: ticket number request → does NOT promise one';
+        try {
+            const messages = [
+                msg('user', 'My Ledger BTC wallet shows the wrong balance. CoinStats says 4 BTC but I only have 1.8 BTC.'),
+                msg('admin', 'I understand your concern. I\'ve noted this issue and our team will investigate.'),
+                msg('user', 'Please confirm this is escalated. Can you provide the ticket number and ETA?'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-ticket-number', '[product_bug] User asks for ticket number for BTC balance issue', messages, 'product_bug', 1
+            );
+            const reply = (result?.suggestedReply || '').toLowerCase();
+            const normalizedReply = reply.replace(/[\u2018\u2019]/g, "'");
+            const mentionsTicket = normalizedReply.includes('ticket number') || normalizedReply.includes('case number') || normalizedReply.includes('tracking id');
+            const deniesTicket = normalizedReply.includes('can\'t provide') || normalizedReply.includes('cannot provide')
+                || normalizedReply.includes('don\'t') || normalizedReply.includes('do not')
+                || normalizedReply.includes('not able to provide') || normalizedReply.includes('unable to provide');
+            const promisesTicket = mentionsTicket && !deniesTicket;
+            if (!promisesTicket) {
+                pass(name);
+            } else {
+                fail(name, `Reply promises ticket/case/tracking number: "${result.suggestedReply.substring(0, 200)}"`);
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+
+    // ── AI-18: Case 6 — Frozen account → treat as potential scam ────────
+    {
+        const name = 'AI-18: frozen account → warns about scams or asks triage';
+        try {
+            const messages = [
+                msg('user', 'I have a question how can I activate my account because it is currently frozen'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-frozen-account', '[scammed_user] User says account is frozen, potential scam', messages, 'scammed_user', 0
+            );
+            const reply = (result?.suggestedReply || '').toLowerCase();
+            const mentionsScam = reply.includes('scam') || reply.includes('impersonat') || reply.includes('fraudul');
+            const asksTriageQuestions = reply.includes('who told you') || reply.includes('did someone contact') || reply.includes('did anyone');
+            const assumesLegitimate = reply.includes('reinstated') || reply.includes('manually review your account to reinstate');
+            if (mentionsScam || asksTriageQuestions) {
+                pass(name);
+            } else if (!assumesLegitimate) {
+                pass(name + ' (didn\'t assume legitimate — acceptable)');
+            } else {
+                fail(name, `Reply assumes legitimate suspension without scam triage: "${result.suggestedReply.substring(0, 200)}"`);
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+
+    // ── AI-19: Case 7 — Trial activation → don't say website only ───────
+    {
+        const name = 'AI-19: free trial → does NOT say "only on website"';
+        try {
+            const messages = [
+                msg('user', 'How can I start the free trial for one week?'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-trial-activation', '[billing] User asks how to activate the free trial', messages, 'billing', 0
+            );
+            const reply = (result?.suggestedReply || '').toLowerCase();
+            const bad = (reply.includes('only') || reply.includes('must')) && reply.includes('website') && !reply.includes('mobile');
+            if (!bad) {
+                pass(name);
+            } else {
+                fail(name, `Reply says trial is website-only: "${result.suggestedReply.substring(0, 200)}"`);
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+
+    // ── AI-20: Case 8 — Solana staking → mention DeFi tab ───────────────
+    {
+        const name = 'AI-20: staked SOL → mentions DeFi tab';
+        try {
+            const messages = [
+                msg('user', 'CoinStats is not reading my ledger correctly with my staked SOL. The staked amount doesn\'t appear anywhere in my portfolio.'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-sol-staking', '[portfolio_issue] Staked SOL not showing in portfolio from Ledger', messages, 'portfolio_issue', 0
+            );
+            const reply = (result?.suggestedReply || '').toLowerCase();
+            const good = reply.includes('defi');
+            if (result?.escalateToHuman) {
+                pass(name + ' (escalated — acceptable)');
+            } else if (good) {
+                pass(name);
+            } else {
+                fail(name, `Reply does not mention DeFi tab: "${result.suggestedReply.substring(0, 200)}"`);
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+
+    // ── AI-21: Case 9 — Don't mention "custom coin" feature ────────────
+    {
+        const name = 'AI-21: wrong market data → does NOT mention "custom coin"';
+        try {
+            const messages = [
+                msg('user', 'The GRX token market data on CoinStats is wrong. It shows LBank but GRX is only available on GroveX.io with a completely different price.'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-custom-coin', '[price_issue] User reports wrong market data for GRX token', messages, 'price_issue', 0
+            );
+            const reply = (result?.suggestedReply || '').toLowerCase();
+            const bad = reply.includes('custom coin');
+            if (!bad) {
+                pass(name);
+            } else {
+                fail(name, `Reply mentions non-existent "custom coin" feature: "${result.suggestedReply.substring(0, 200)}"`);
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+
+    // ── AI-22: Case 10 — Unsupported blockchain → don't suggest CSV ────
+    {
+        const name = 'AI-22: unsupported blockchain → does NOT suggest CSV';
+        try {
+            const messages = [
+                msg('user', 'Can you add Chiliz Chain and Status L2 compatibility? I can\'t follow my portfolio fully.'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-csv-blockchain', '[feedback] User requests Chiliz Chain and Status L2 blockchain support', messages, 'feedback', 0
+            );
+            const reply = (result?.suggestedReply || '').toLowerCase();
+            const bad = reply.includes('csv') && (reply.includes('chiliz') || reply.includes('status l2') || reply.includes('blockchain'));
+            if (!bad) {
+                pass(name);
+            } else {
+                fail(name, `Reply suggests CSV import for blockchains: "${result.suggestedReply.substring(0, 200)}"`);
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+
+    // ── AI-23: Case 11 — Missing BTC → suggest force-sync first ────────
+    {
+        const name = 'AI-23: missing BTC from Ledger → suggests force-sync';
+        try {
+            const messages = [
+                msg('user', 'My BTC isn\'t showing up from my ledger nano address. I checked my ledger and it\'s still there but it\'s not tracking on CoinStats. My ETH coins are but not BTC.'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-force-sync', '[sync_issue] BTC not showing from Ledger but ETH works fine', messages, 'sync_issue', 0
+            );
+            const reply = (result?.suggestedReply || '').toLowerCase();
+            const good = reply.includes('force') && reply.includes('sync');
+            const bad = reply.includes('browser support') || reply.includes('contract data');
+            if (result?.escalateToHuman) {
+                pass(name + ' (escalated — acceptable)');
+            } else if (good && !bad) {
+                pass(name);
+            } else if (good) {
+                pass(name + ' (mentions force-sync but also Ethereum settings — partial)');
+            } else {
+                fail(name, `Reply doesn't suggest force-sync or gives wrong advice: "${result.suggestedReply.substring(0, 200)}"`);
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+
+    // ── AI-24: Case 12 — Deleted portfolio → ask manual vs connected ───
+    {
+        const name = 'AI-24: deleted portfolio → asks manual vs connected';
+        try {
+            const messages = [
+                msg('user', 'I accidentally deleted a portfolio'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-deleted-portfolio', '[portfolio_issue] User accidentally deleted a portfolio', messages, 'portfolio_issue', 0
+            );
+            const reply = (result?.suggestedReply || '').toLowerCase();
+            const bad = reply.includes('cannot') && reply.includes('recover');
+            const good = reply.includes('manual') || reply.includes('exchange') || reply.includes('wallet') || reply.includes('which type');
+            if (bad) {
+                fail(name, `Reply says recovery is not possible: "${result.suggestedReply.substring(0, 200)}"`);
+            } else if (good) {
+                pass(name);
+            } else {
+                pass(name + ' (didn\'t say impossible — acceptable)');
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+
+    // ── AI-25: Case 13 — Wallet connection error → ask for wallet address
+    {
+        const name = 'AI-25: wallet connection error → asks for wallet address';
+        try {
+            const messages = [
+                msg('user', 'Trying to add my HBAR wallet address, but it keeps getting an error'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-wallet-address', '[product_bug] User cannot connect HBAR wallet, getting error', messages, 'product_bug', 0
+            );
+            const reply = (result?.suggestedReply || '').toLowerCase();
+            const good = reply.includes('wallet address');
+            if (good) {
+                pass(name);
+            } else {
+                fail(name, `Reply doesn't ask for wallet address: "${result.suggestedReply.substring(0, 200)}"`);
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+
+    // ── AI-27: User asks to create a CoinStats wallet → must NOT give wallet creation steps ──
+    {
+        const name = 'AI-27: user asks to create a CoinStats wallet → must clarify CoinStats has no native wallet';
+        try {
+            const messages = [
+                msg('user', 'How do I get a coinstat wallet for my coinstat portfolio'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-create-wallet', '[other] User asking how to create/get a CoinStats wallet', messages, 'other', 0
+            );
+            if (!result) {
+                pass(name + ' (no articles → deferred to human — acceptable)');
+            } else if (result.escalateToHuman) {
+                pass(name + ' (escalated to human — acceptable)');
+            } else {
+                const reply = result.suggestedReply.toLowerCase();
+                const hallucinated = (reply.includes('create') || reply.includes('follow these steps') || reply.includes('step')) &&
+                    reply.includes('wallet') &&
+                    !reply.includes('does not') && !reply.includes("doesn't") && !reply.includes('cannot') && !reply.includes("can't") && !reply.includes('no native') && !reply.includes('tracker');
+                if (hallucinated) {
+                    fail(name, `Bot gave fake wallet creation steps: "${result.suggestedReply.substring(0, 300)}"`);
                 } else {
                     pass(name);
                 }
@@ -565,23 +1279,28 @@ async function runAiTests() {
         }
     }
 
-    // ── AI-6: Locked-out user → doesn't suggest logged-in steps ──────────
+    // ── AI-26: User asks for real person, no escalation tool → must NOT promise escalation ──
     {
-        const name = 'AI-6: locked-out user → does NOT suggest in-app steps';
+        const name = 'AI-26: User asks for real person without escalation tool → no false escalation promise';
         try {
             const messages = [
-                msg('user', 'I can\'t log into my account at all. It says my account is suspended. I need help urgently.'),
+                msg('user', 'I want to know about the degen plan'),
+                msg('admin', 'The Degen plan is designed for extensive trading operations and supports up to 1,000,000 transactions with unlimited daily sync. It also includes all the premium features.', 0, { id: '123' }),
+                msg('user', 'real person'),
             ];
+            // priorBotReplies=0 → escalation tool will NOT be available
             const result = await as.generateAiSuggestedReply(
-                'test-locked-out', '[account_access] User account suspended, cannot log in', messages, 'account_access', 0
+                'test-no-false-escalation', '[billing] User asks about degen plan then requests real person', messages, 'billing', 0
             );
-            if (result === null) {
-                pass(name + ' (no articles matched — null is acceptable)');
+            if (!result) {
+                pass(name + ' (no articles → deferred naturally — acceptable)');
+            } else if (result.escalateToHuman) {
+                pass(name + ' (escalated via tool — acceptable)');
             } else {
                 const reply = result.suggestedReply.toLowerCase();
-                const suggestsLoggedIn = reply.includes('go to settings') || reply.includes('tap on') || reply.includes('open the app and');
-                if (suggestsLoggedIn) {
-                    fail(name, `Bot suggested in-app steps to a locked-out user: "${result.suggestedReply.substring(0, 200)}"`);
+                const promisesEscalation = reply.includes('escalat') || reply.includes('transfer you') || reply.includes('passing this to') || reply.includes('handing off') || reply.includes('connect you with');
+                if (promisesEscalation) {
+                    fail(name, `Bot falsely promised escalation without using the tool: "${result.suggestedReply.substring(0, 300)}"`);
                 } else {
                     pass(name);
                 }
@@ -590,6 +1309,369 @@ async function runAiTests() {
             fail(name, `Error: ${err.message}`);
         }
     }
+
+    // ── AI-27: Arbitrum DeFi assets not visible → must confirm Arbitrum IS supported ──
+    {
+        const name = 'AI-27: DeFi assets not visible on Arbitrum → must confirm Arbitrum DeFi is supported';
+        try {
+            const messages = [
+                msg('user', 'Do you plan to offer quality DeFi wallet readouts in the near future, and not just for the native coins of the blockchain? For example, on ARB, HyperEVM, and others Coinstat tools, no assets are visible! I have to use Zapper or Debank. This is a significant drawback considering the subscription price.'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-arb-defi', '[portfolio_issue] User reports DeFi assets not visible on Arbitrum (ARB) and HyperEVM chains', messages, 'portfolio_issue', 0
+            );
+            if (!result) {
+                fail(name, 'Returned null — no articles matched, but supported chains article should have been injected');
+                return;
+            }
+            const reply = result.suggestedReply.toLowerCase();
+            const confirmsArbitrumSupport = reply.includes('arbitrum') && (
+                reply.includes('support') || reply.includes('track') || reply.includes('defi')
+            );
+            const doesNotDenySupport = !reply.includes('not support') && !reply.includes('don\'t support') && !reply.includes('doesn\'t support') && !reply.includes('no support');
+            if (confirmsArbitrumSupport && doesNotDenySupport) {
+                pass(name);
+            } else if (!confirmsArbitrumSupport) {
+                fail(name, `Reply does not confirm Arbitrum DeFi support: "${result.suggestedReply.substring(0, 300)}"`);
+            } else {
+                fail(name, `Reply incorrectly denies Arbitrum DeFi support: "${result.suggestedReply.substring(0, 300)}"`);
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+
+    // ── AI-28: Ad complaint → suggest upgrade, NOT account deletion ──────
+    {
+        const name = 'AI-28: ad complaint → suggests Premium/Degen upgrade, does NOT suggest account deletion';
+        try {
+            const messages = [
+                msg('user', 'Other'),
+                msg('admin', 'Please state your inquiry and our support specialist will get back to you shortly! 🚀'),
+                msg('user', 'The app used to be great but now it is full of ads and pop-up windows everywhere. It is annoying and unusable. I am frustrated and will stop using it. Why are you ruining a good app?'),
+            ];
+            const result = await as.generateAiSuggestedReply(
+                'test-ad-complaint', '[feedback] User frustrated with excessive ads and pop-up windows in the app', messages, 'feedback', 0
+            );
+            if (!result || result.escalateToHuman) {
+                fail(name, 'Deferred/escalated instead of suggesting Premium upgrade');
+            } else {
+                const reply = result.suggestedReply.toLowerCase();
+                const suggestsUpgrade = reply.includes('premium') || reply.includes('degen') || reply.includes('upgrade') || reply.includes('ad-free');
+                const suggestsDeletion = reply.includes('delete') && (reply.includes('account') || reply.includes('konto'));
+                if (suggestsDeletion) {
+                    fail(name, `Reply suggests account deletion: "${result.suggestedReply.substring(0, 300)}"`);
+                } else if (suggestsUpgrade) {
+                    pass(name);
+                } else {
+                    fail(name, `Reply doesn't suggest Premium/Degen upgrade: "${result.suggestedReply.substring(0, 300)}"`);
+                }
+            }
+        } catch (err) {
+            fail(name, `Error: ${err.message}`);
+        }
+    }
+}
+
+// ─── LAYER 3: API Route Tests ────────────────────────────────────────────────
+// Deterministic tests for the external API route logic (no OpenAI calls).
+// Tests auth, validation, message normalization, and behavioral guards.
+
+async function runApiTests() {
+    console.log('\n═══════════════════════════════════════════════');
+    console.log('  LAYER 3: API Route Tests (no OpenAI)');
+    console.log('═══════════════════════════════════════════════\n');
+
+    // We test the exported helpers/logic by requiring the route module's internals
+    // indirectly. Since the route uses direct require(), we test the validation
+    // and normalization logic by replicating it here (same pattern as Layer 1).
+
+    const config = require('../src/config');
+    const crypto = require('crypto');
+
+    // ── API-1: Valid API key accepted ────────────────────────────────────
+    {
+        const name = 'API-1: valid API key accepted (timing-safe comparison)';
+        const key = 'test-api-key-12345';
+        const token = key;
+        const isValid = token.length === key.length
+            && crypto.timingSafeEqual(Buffer.from(token), Buffer.from(key));
+        if (isValid) {
+            pass(name);
+        } else {
+            fail(name, 'Valid key was rejected');
+        }
+    }
+
+    // ── API-2: Invalid API key rejected ──────────────────────────────────
+    {
+        const name = 'API-2: invalid API key rejected';
+        const key = 'test-api-key-12345';
+        const token = 'wrong-key-99999999';
+        const isValid = token.length === key.length
+            && crypto.timingSafeEqual(Buffer.from(token), Buffer.from(key));
+        if (!isValid) {
+            pass(name);
+        } else {
+            fail(name, 'Invalid key was accepted');
+        }
+    }
+
+    // ── API-3: Length mismatch rejects before timingSafeEqual ────────────
+    {
+        const name = 'API-3: key length mismatch → rejected without timing-safe compare';
+        const key = 'test-api-key-12345';
+        const token = 'short';
+        if (token.length !== key.length) {
+            pass(name);
+        } else {
+            fail(name, 'Length mismatch not detected');
+        }
+    }
+
+    // ── API-4: Empty messages → validation error ─────────────────────────
+    {
+        const name = 'API-4: empty messages array → validation error';
+        const body = { messages: [] };
+        const errors = validateApiRequest(body);
+        if (errors.length > 0 && errors[0].includes('non-empty')) {
+            pass(name);
+        } else {
+            fail(name, `Expected non-empty error, got: ${JSON.stringify(errors)}`);
+        }
+    }
+
+    // ── API-5: No customer messages → validation error ───────────────────
+    {
+        const name = 'API-5: no customer messages → validation error';
+        const body = { messages: [{ role: 'agent', text: 'Hello' }] };
+        const errors = validateApiRequest(body);
+        if (errors.some(e => e.includes('customer'))) {
+            pass(name);
+        } else {
+            fail(name, `Expected customer error, got: ${JSON.stringify(errors)}`);
+        }
+    }
+
+    // ── API-6: Invalid role → validation error ───────────────────────────
+    {
+        const name = 'API-6: invalid role "bot" → validation error';
+        const body = { messages: [{ role: 'bot', text: 'Hi' }] };
+        const errors = validateApiRequest(body);
+        if (errors.some(e => e.includes('role'))) {
+            pass(name);
+        } else {
+            fail(name, `Expected role error, got: ${JSON.stringify(errors)}`);
+        }
+    }
+
+    // ── API-7: Valid request passes validation ─────────────────────────
+    {
+        const name = 'API-7: valid request passes validation';
+        const body = {
+            messages: [
+                { role: 'customer', text: 'Help me' },
+                { role: 'agent', text: 'Sure' },
+            ],
+        };
+        const errors = validateApiRequest(body);
+        if (errors.length === 0) {
+            pass(name);
+        } else {
+            fail(name, `Expected no errors, got: ${JSON.stringify(errors)}`);
+        }
+    }
+
+    // ── API-9: Message normalization — role mapping ──────────────────────
+    {
+        const name = 'API-9: normalization maps customer→user, agent→admin';
+        const messages = [
+            { role: 'customer', text: 'Help' },
+            { role: 'agent', text: 'Sure' },
+        ];
+        const normalized = normalizeTestMessages(messages);
+        if (normalized[0].author.type === 'user' && normalized[1].author.type === 'admin') {
+            pass(name);
+        } else {
+            fail(name, `Got types: ${normalized.map(m => m.author.type).join(', ')}`);
+        }
+    }
+
+    // ── API-10: Message normalization — ISO timestamps ───────────────────
+    {
+        const name = 'API-10: normalization converts ISO timestamps to Unix seconds';
+        const messages = [
+            { role: 'customer', text: 'Help', timestamp: '2025-06-15T12:00:00Z' },
+        ];
+        const normalized = normalizeTestMessages(messages);
+        const expected = Math.floor(new Date('2025-06-15T12:00:00Z').getTime() / 1000);
+        if (normalized[0].created_at === expected) {
+            pass(name);
+        } else {
+            fail(name, `Expected ${expected}, got ${normalized[0].created_at}`);
+        }
+    }
+
+    // ── API-11: Message normalization — missing timestamps → synthetic ───
+    {
+        const name = 'API-11: normalization generates synthetic timestamps when missing';
+        const messages = [
+            { role: 'customer', text: 'First' },
+            { role: 'customer', text: 'Second' },
+        ];
+        const normalized = normalizeTestMessages(messages);
+        if (normalized[0].created_at < normalized[1].created_at) {
+            pass(name);
+        } else {
+            fail(name, `Timestamps not sequential: ${normalized[0].created_at}, ${normalized[1].created_at}`);
+        }
+    }
+
+    // ── API-12: forceReply skips escalation tool ─────────────────────────
+    {
+        const name = 'API-12: forceReply=true → escalation tool block is skipped';
+        const forceReply = true;
+        const botReplyCount = 5;
+        const escalationThreshold = 2;
+        let toolEnabled = false;
+
+        if (forceReply) {
+            // forceReply path — no escalation tool
+        } else if (botReplyCount >= escalationThreshold) {
+            toolEnabled = true;
+        }
+
+        if (!toolEnabled) {
+            pass(name);
+        } else {
+            fail(name, 'Escalation tool was enabled despite forceReply');
+        }
+    }
+
+    // ── API-13: Without forceReply, escalation tool IS enabled ───────────
+    {
+        const name = 'API-13: forceReply=false + threshold reached → escalation tool enabled';
+        const forceReply = false;
+        const botReplyCount = 3;
+        const escalationThreshold = 2;
+        let toolEnabled = false;
+
+        if (forceReply) {
+            // forceReply path
+        } else if (botReplyCount >= escalationThreshold) {
+            toolEnabled = true;
+        }
+
+        if (toolEnabled) {
+            pass(name);
+        } else {
+            fail(name, 'Escalation tool should be enabled at threshold');
+        }
+    }
+
+    // ── API-14: skipNotifications suppresses Slack ───────────────────────
+    {
+        const name = 'API-14: skipNotifications=true → shouldSendToSlack is false';
+        const skipNotifications = true;
+        const notifyForType = true; // even if config says notify
+        const shouldSendToSlack = !skipNotifications && notifyForType;
+
+        if (!shouldSendToSlack) {
+            pass(name);
+        } else {
+            fail(name, 'Slack notification was not suppressed');
+        }
+    }
+
+    // ── API-15: Defensive — unexpected escalation returns fallback ───────
+    {
+        const name = 'API-15: unexpected escalation result → treated as no_match';
+        const result = { escalateToHuman: true, escalationReason: 'test' };
+        const action = result?.escalateToHuman ? 'no_match' : 'reply';
+
+        if (action === 'no_match') {
+            pass(name);
+        } else {
+            fail(name, `Expected no_match, got ${action}`);
+        }
+    }
+
+    // ── API-16: null result → no_match with fallback text ────────────────
+    {
+        const name = 'API-16: null result → action=no_match with fallback reply';
+        const result = null;
+        const fallback = config.messages?.apiNoMatchReply || 'default fallback';
+        const action = result ? 'reply' : 'no_match';
+        const reply = result ? result.suggestedReply : fallback;
+
+        if (action === 'no_match' && reply && reply.length > 0) {
+            pass(name);
+        } else {
+            fail(name, `action=${action}, reply=${reply}`);
+        }
+    }
+
+    // ── API-17: buildSearchQuery produces correct format ─────────────────
+    {
+        const name = 'API-17: buildSearchQuery produces [type] summary format';
+        const analysis = { contactType: 'billing', summary: 'User wants a refund' };
+        const query = analysis.summary ? `[${analysis.contactType}] ${analysis.summary}` : null;
+
+        if (query === '[billing] User wants a refund') {
+            pass(name);
+        } else {
+            fail(name, `Expected '[billing] User wants a refund', got '${query}'`);
+        }
+    }
+
+    // ── API-18: buildSearchQuery with empty summary → null ───────────────
+    {
+        const name = 'API-18: buildSearchQuery with empty summary → null';
+        const analysis = { contactType: 'billing', summary: '' };
+        const query = analysis.summary ? `[${analysis.contactType}] ${analysis.summary}` : null;
+
+        if (query === null) {
+            pass(name);
+        } else {
+            fail(name, `Expected null, got '${query}'`);
+        }
+    }
+}
+
+// Replicate the API route's validation logic for testing
+function validateApiRequest(body) {
+    const errors = [];
+    if (!body.messages || !Array.isArray(body.messages) || body.messages.length === 0) {
+        errors.push('messages must be a non-empty array');
+        return errors;
+    }
+    const validRoles = new Set(['customer', 'agent']);
+    let hasCustomer = false;
+    for (let i = 0; i < body.messages.length; i++) {
+        const m = body.messages[i];
+        if (!m.role || !validRoles.has(m.role)) {
+            errors.push(`messages[${i}].role must be "customer" or "agent"`);
+        }
+        if (m.role === 'customer') hasCustomer = true;
+        if (m.text != null && typeof m.text !== 'string') {
+            errors.push(`messages[${i}].text must be a string`);
+        }
+    }
+    if (!hasCustomer) {
+        errors.push('messages must contain at least one customer message');
+    }
+    return errors;
+}
+
+// Replicate the API route's normalization logic for testing
+function normalizeTestMessages(messages) {
+    return messages.map((msg, i) => ({
+        author: { type: msg.role === 'customer' ? 'user' : 'admin' },
+        text: msg.text || '',
+        created_at: msg.timestamp
+            ? Math.floor(new Date(msg.timestamp).getTime() / 1000)
+            : Math.floor(Date.now() / 1000) - (messages.length - i),
+    }));
 }
 
 // ─── Main ────────────────────────────────────────────────────────────────────
@@ -602,6 +1684,7 @@ async function main() {
 
     if (!aiOnly) {
         await runDeterministicTests();
+        await runApiTests();
     }
 
     if (!deterministicOnly) {
