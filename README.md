@@ -173,8 +173,70 @@ The bot receives conversations via Intercom webhooks.
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/webhooks/intercom` | Main entry point (Intercom webhooks) |
+| POST | `/api/v1/reply` | External API — stateless AI reply for non-Intercom integrations |
 | POST | `/slack/events` | Slack feedback from AI review threads |
 | GET | `/health` | Health check |
+
+## External API
+
+The bot exposes a stateless API for generating AI replies outside of Intercom (website widgets, WhatsApp, email, internal tools, etc.). No Intercom, Slack, or MongoDB side effects — only calls OpenAI.
+
+### Setup
+
+Set `API_KEY` in your `.env`:
+
+```bash
+API_KEY=your-secret-key-here
+```
+
+If `API_KEY` is not set, the API returns `503`.
+
+### Request
+
+```bash
+curl -X POST http://localhost:3001/api/v1/reply \
+  -H "Authorization: Bearer your-secret-key-here" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "messages": [
+      {"role": "customer", "text": "I can'\''t sync my Binance account"},
+      {"role": "agent", "text": "Have you tried reconnecting?"},
+      {"role": "customer", "text": "Yes, still not working"}
+    ]
+  }'
+```
+
+- **`messages`** (required): Array of `{ role, text, timestamp? }`. `role` is `"customer"` or `"agent"`. At least one customer message required. `timestamp` is optional ISO 8601.
+
+### Response
+
+```json
+{
+  "action": "reply",
+  "reply": "Here's how to reconnect your account...",
+  "analysis": {
+    "contactType": "sync_issue",
+    "sentiment": "negative",
+    "sentimentScore": -0.5,
+    "summary": "User cannot sync Binance after reconnecting",
+    "isPremiumUser": false,
+    "requiresAttention": false,
+    "mentionedPlatforms": ["binance"]
+  },
+  "articles": [
+    { "title": "How to Connect Binance", "url": "https://...", "score": 0.87 }
+  ]
+}
+```
+
+When no articles match, `action` is `"no_match"` with a configurable fallback message (`config.messages.apiNoMatchReply`).
+
+### Key behaviors
+
+- **Always replies** — the escalation tool is disabled; the AI must always produce a text response
+- **No hallucination on zero articles** — returns a canned fallback instead of letting the model answer from general knowledge
+- **30s timeout** — returns `504` if OpenAI hangs
+- **Timing-safe auth** — API key comparison uses `crypto.timingSafeEqual`
 
 ## Testing
 
@@ -189,9 +251,10 @@ node scripts/test-scenarios.js --deterministic
 node scripts/test-scenarios.js --ai-only
 ```
 
-The test suite has two layers:
+The test suite has three layers:
 
 - **Deterministic tests**: Test routing logic, escalation thresholds, webhook handling — no API calls needed
+- **API route tests**: Test auth, validation, message normalization, and response mapping for the external API — no API calls needed
 - **AI behavioral tests**: Call `generateAiSuggestedReply` with synthetic conversations — validates the AI behaves correctly
 
 Add your own product-specific AI tests in `scripts/test-scenarios.js`. See the example tests for the pattern.
@@ -229,6 +292,7 @@ See `sample.env` for all required variables:
 - `SLACK_BOT_TOKEN` — Slack bot OAuth token
 - `SLACK_CHANNEL_ID` — Default Slack channel for notifications
 - `PORT` — Server port (default: 3001)
+- `API_KEY` — (Optional) API key for external integrations (`POST /api/v1/reply`)
 
 ## License
 
